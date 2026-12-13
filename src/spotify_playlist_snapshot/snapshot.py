@@ -7,6 +7,7 @@ import argparse
 import logging
 import sqlite3
 import time
+import pathlib
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import datetime
@@ -17,6 +18,7 @@ import colorama
 from colorama import Fore, Style
 import yaml
 from spotipy.oauth2 import SpotifyOAuth
+from spotipy.exceptions import SpotifyOauthError
 
 CONFIG_FILENAME = 'configuration.yaml'
 DB_FILENAME = 'spotify_snapshot.db'
@@ -236,7 +238,6 @@ class ChangeLogger:
                     t['title'], t['artist_name'], playlist_name,
                 )
 
-
 class SpotifyFetcher:
     """Async Spotify API client with concurrent fetching and rate-limit retry.
 
@@ -261,7 +262,19 @@ class SpotifyFetcher:
         self._session: aiohttp.ClientSession | None = None
 
     async def __aenter__(self) -> 'SpotifyFetcher':
-        self.auth_manager.get_access_token(as_dict=False)
+        try:
+            self.auth_manager.get_access_token(as_dict=False)
+        except SpotifyOauthError as e:
+            # Refresh token has been revoked by Spotify (invalid_grant).
+            # Clear the stale cache and re-authenticate via the redirect URI.
+            if e.error == 'invalid_grant' and 'Refresh token revoked' in (e.error_description or ''):
+                cache_path = pathlib.Path(self.auth_manager.cache_handler.cache_path or '.cache')
+                if cache_path.exists():
+                    cache_path.unlink()
+                # Retry once — this will trigger the full OAuth flow (browser redirect)
+                self.auth_manager.get_access_token(as_dict=False)
+            else:
+                raise
         self._session = aiohttp.ClientSession()
         return self
 
