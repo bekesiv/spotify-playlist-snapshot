@@ -318,6 +318,20 @@ class SpotifyFetcher:
                         f"Spotify API rate limit on {endpoint} "
                         f"after {self.retries} retries"
                     )
+                if resp.status in (500, 502, 503, 504):
+                    if attempt < self.retries:
+                        backoff = min(2 ** attempt, 30)
+                        logger.warning(
+                            'Transient server error %d on %s, retrying after %ds (attempt %d/%d)',
+                            resp.status, endpoint, backoff,
+                            attempt + 1, self.retries,
+                        )
+                        await asyncio.sleep(backoff)
+                        continue
+                    raise RuntimeError(
+                        f"Spotify API transient error {resp.status} on {endpoint} "
+                        f"after {self.retries} retries"
+                    )
                 resp.raise_for_status()
                 return await resp.json()
         raise RuntimeError("Unreachable")
